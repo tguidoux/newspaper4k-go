@@ -3,8 +3,6 @@ package newspaper
 import (
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
@@ -13,6 +11,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/tguidoux/newspaper4k-go/internal/cleaner"
+	"github.com/tguidoux/newspaper4k-go/internal/helpers"
 	"github.com/tguidoux/newspaper4k-go/internal/nlp"
 	"github.com/tguidoux/newspaper4k-go/internal/parsers"
 	"github.com/tguidoux/newspaper4k-go/internal/resources/text"
@@ -119,28 +118,21 @@ func (a *Article) Download() error {
 	}
 
 	if inputHTML == "" {
-		// Implement HTTP request logic
-		resp, err := http.Get(a.URL)
+		// Bounded client: a server that accepts the connection but never
+		// answers must not block the caller forever.
+		client := helpers.CreateBoundedHTTPClient(a.Config.RequestsParams.Timeout)
+		result, err := helpers.FetchURL(client, a.URL, a.Config.RequestsParams.Headers, a.Config.RequestsParams.MaxBodyBytes)
 		if err != nil {
 			a.DownloadState = FailedResponse
 			a.DownloadExceptionMsg = err.Error()
-			return fmt.Errorf("error performing HTTP GET request: %w", err)
+			return fmt.Errorf("error downloading article: %w", err)
 		}
-		defer func() {
-			err = resp.Body.Close()
-
-			if err != nil {
-				fmt.Println("Error closing response body:", err)
-			}
-		}()
-
-		// Read HTML
-		htmlBytes, err := io.ReadAll(resp.Body)
-		if err != nil {
+		if a.Config.HTTPSuccessOnly && result.StatusCode >= 400 {
 			a.DownloadState = FailedResponse
-			a.DownloadExceptionMsg = err.Error()
-			return fmt.Errorf("error reading response body: %w", err)
+			a.DownloadExceptionMsg = fmt.Sprintf("received HTTP status %d", result.StatusCode)
+			return fmt.Errorf("error downloading article: received HTTP status %d", result.StatusCode)
 		}
+		htmlBytes := result.Body
 		htmlContent := string(htmlBytes)
 
 		// Use goquery to parse
