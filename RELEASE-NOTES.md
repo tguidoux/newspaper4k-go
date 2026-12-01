@@ -1,5 +1,25 @@
 # newspaper4k-go release notes
 
+## 2026-12-01 - v1.7.2
+
+### Fixed/Improvements
+
+- Fix(ci): pass release outputs to the release script via env
+
+Release notes were interpolated into a single-quoted shell string, so a
+commit message containing a quote broke the release job.
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
+- Fix: stop BodyExtractor from serializing candidate parents
+
+computeGravityScores keyed its parent map by the OuterHTML of each
+paragraph's parent and grandparent, so every scored paragraph serialized
+a whole subtree. On large pages (e.g. dice.fm/venues, 4 MB) this used
+30 GB of allocations and >5 GB RSS, OOMKilling consumers. Nodes are now
+compared by identity (also in nodesToCheck and complementWithSiblings).
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
+
 ## 2026-12-01 - v1.7.1
 
 ### Fixed/Improvements
