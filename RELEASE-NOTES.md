@@ -1,5 +1,29 @@
 # newspaper4k-go release notes
 
+## 2026-12-01 - v1.7.1
+
+### Fixed/Improvements
+
+- Fix: bound HTTP timeouts and memory during article/source downloads
+
+- Article.Download used http.Get with no timeout: a server that accepts the
+  connection but never answers blocked the caller forever. It now uses
+  RequestsParams.Timeout (10s fallback), sends configured headers and
+  honors HTTPSuccessOnly.
+- Response bodies are capped by the new RequestsParams.MaxBodyBytes
+  (10 MiB default) instead of an unbounded io.ReadAll.
+- checkFeed accepted any 2xx body as RSS, so catch-all sites stored their
+  full HTML homepage once per feed suffix (100x). It now sniffs the first
+  bytes and only keeps RSS/Atom/RDF documents; response bodies are always
+  closed.
+- Fix inverted condition in DefaultSource.GetFeedsWithParams that dropped
+  every valid feed.
+- LimitCategories is applied before downloading; category pages that copy
+  the homepage or an earlier category are dropped, and raw category HTML
+  is released once parsed.
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
+
 ## 2025-09-08 - v1.7.0
 
 ### Added/Refactoring/Deprecation
