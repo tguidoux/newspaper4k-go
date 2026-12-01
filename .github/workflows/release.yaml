@@ -59,11 +59,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Update module meta
+        # Outputs are passed through env, not interpolated into the script: release
+        # notes come from commit messages and may contain quotes or shell syntax.
+        env:
+          RESULT: ${{ needs.ReleaseDryRun.outputs.RESULT }}
+          VERSION: ${{ needs.ReleaseDryRun.outputs.VERSION }}
+          RELEASE_NOTES: ${{ needs.ReleaseDryRun.outputs.RELEASE_NOTES }}
         run: |
-          RESULT='${{ needs.ReleaseDryRun.outputs.RESULT }}'
-          VERSION='${{ needs.ReleaseDryRun.outputs.VERSION }}'
-          RELEASE_NOTES='${{ needs.ReleaseDryRun.outputs.RELEASE_NOTES }}'
-
           echo "🕘 Updating module meta..."
           echo "   - RESULT: ${RESULT}"
           echo "   - VERSION: ${VERSION}"
