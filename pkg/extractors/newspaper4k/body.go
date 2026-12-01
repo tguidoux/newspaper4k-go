@@ -11,6 +11,7 @@ import (
 	"github.com/tguidoux/newspaper4k-go/pkg/configuration"
 	"github.com/tguidoux/newspaper4k-go/pkg/constants"
 	"github.com/tguidoux/newspaper4k-go/pkg/newspaper"
+	"golang.org/x/net/html"
 )
 
 // scoreWeights mirrors the weights used in the original Python implementation
@@ -113,7 +114,9 @@ func (be *BodyExtractor) calculateBestNode(doc *goquery.Document) *goquery.Selec
 
 // computeGravityScores propagates scores up to parents and grandparents
 func (be *BodyExtractor) computeGravityScores(nodesWithText []*goquery.Selection) []*goquery.Selection {
-	parentNodesMap := make(map[string]*goquery.Selection)
+	// Nodes are keyed by identity: serializing each parent to HTML as a map key
+	// retained one copy of every candidate subtree (gigabytes on large pages).
+	parentNodesMap := make(map[*html.Node]*goquery.Selection)
 
 	nodesCount := len(nodesWithText)
 	negativeScoring := 0.0
@@ -155,14 +158,14 @@ func (be *BodyExtractor) computeGravityScores(nodesWithText []*goquery.Selection
 		be.updateScore(parent, upscore)
 		be.updateNodeCount(parent, 1)
 		if parent != nil && parent.Length() > 0 {
-			parentNodesMap[parsers.OuterHTML(parent)] = parent
+			parentNodesMap[parent.Get(0)] = parent
 		}
 
 		parentParent := parent.Parent()
 		be.updateNodeCount(parentParent, 1)
 		be.updateScore(parentParent, upscore*scoreWeights.parentParentNode)
 		if parentParent != nil && parentParent.Length() > 0 {
-			parentNodesMap[parsers.OuterHTML(parentParent)] = parentParent
+			parentNodesMap[parentParent.Get(0)] = parentParent
 		}
 	}
 
@@ -238,9 +241,9 @@ func (be *BodyExtractor) nodesToCheck(doc *goquery.Document) []*goquery.Selectio
 				items = parsers.GetTags(doc.Selection, tag, nil, "exact", false)
 			}
 			// deduplicate
-			seen := map[string]bool{}
+			seen := map[*html.Node]bool{}
 			for _, it := range items {
-				key := parsers.OuterHTML(it)
+				key := it.Get(0)
 				if !seen[key] {
 					nodes = append(nodes, it)
 					seen[key] = true
@@ -259,7 +262,7 @@ func (be *BodyExtractor) nodesToCheck(doc *goquery.Document) []*goquery.Selectio
 			// Check if not already in nodes
 			found := false
 			for _, n := range nodes {
-				if parsers.OuterHTML(n) == parsers.OuterHTML(item) {
+				if sameNode(n, item) {
 					found = true
 					break
 				}
@@ -416,7 +419,7 @@ func (be *BodyExtractor) complementWithSiblings(doc *goquery.Document, node *goq
 	}
 
 	for _, n := range candidates {
-		if parsers.OuterHTML(n) == parsers.OuterHTML(node) {
+		if sameNode(n, node) {
 			body.AppendSelection(n.Clone())
 			continue
 		}
@@ -516,6 +519,14 @@ func (be *BodyExtractor) getPlausibleContent(node *goquery.Selection, baseline f
 	})
 
 	return res
+}
+
+// sameNode reports whether two selections point at the same first DOM node.
+func sameNode(a, b *goquery.Selection) bool {
+	if a == nil || b == nil || a.Length() == 0 || b.Length() == 0 {
+		return false
+	}
+	return a.Get(0) == b.Get(0)
 }
 
 // getStopwordStats returns stop word count and word count for text
