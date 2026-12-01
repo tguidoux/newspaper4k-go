@@ -62,13 +62,12 @@ func (s *AsyncSource) BuildWithParamsAsync(params BuildParams) error {
 		if err != nil {
 			return fmt.Errorf("failed to set categories: %v", err)
 		}
+		// Limit before downloading: every downloaded category is held in memory as a DOM.
+		s.limitCategories(params.LimitCategories)
 		s.DownloadCategories()
 	}
 	s.BuildCategories()
-
-	if len(s.Categories) > params.LimitCategories {
-		s.Categories = s.Categories[:params.LimitCategories]
-	}
+	s.limitCategories(params.LimitCategories)
 
 	// Step 3: Download and parse feed
 	// we skip feeds if onlyHomepage is true

@@ -1,12 +1,16 @@
 package source
 
 import (
+	"bufio"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/tguidoux/newspaper4k-go/internal/helpers"
@@ -95,13 +99,12 @@ func (s *DefaultSource) BuildWithParams(params BuildParams) error {
 		if err != nil {
 			return fmt.Errorf("failed to set categories: %v", err)
 		}
+		// Limit before downloading: every downloaded category is held in memory as a DOM.
+		s.limitCategories(params.LimitCategories)
 		s.DownloadCategories()
 	}
 	s.BuildCategories()
-
-	if len(s.Categories) > params.LimitCategories {
-		s.Categories = s.Categories[:params.LimitCategories]
-	}
+	s.limitCategories(params.LimitCategories)
 
 	// Step 3: Download and parse feed
 	// we skip feeds if onlyHomepage is true
@@ -115,29 +118,16 @@ func (s *DefaultSource) BuildWithParams(params BuildParams) error {
 // Download downloads the HTML of the source
 func (s *DefaultSource) Download() error {
 
-	client := helpers.CreateHTTPClient(s.Config.RequestsParams.Timeout)
-	resp, err := client.Get(s.URL)
+	result, err := s.fetch(s.URL)
 	if err != nil {
-		// Handle error - could log or set a flag
 		return fmt.Errorf("failed to download: %v", err)
 	}
-	defer func() {
-		err = resp.Body.Close()
-		if err != nil {
-			fmt.Printf("failed to close response body: %v", err)
-		}
-	}()
 
-	if resp.StatusCode >= 400 {
-		// Handle HTTP error
-		return fmt.Errorf("received HTTP status %d", resp.StatusCode)
+	if result.StatusCode >= 400 {
+		return fmt.Errorf("received HTTP status %d", result.StatusCode)
 	}
 
-	htmlBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		// Handle error
-		return fmt.Errorf("failed to read response body: %v", err)
-	}
+	htmlBytes := result.Body
 	s.HTML = string(htmlBytes)
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(s.HTML))
 	if err != nil {
@@ -232,33 +222,57 @@ func (s *DefaultSource) DownloadCategories() {
 // downloadCategories downloads HTML for all categories
 func (s *DefaultSource) downloadCategory(category *newspaper.Category) error {
 
-	client := helpers.CreateHTTPClient(s.Config.RequestsParams.Timeout)
-	resp, err := client.Get(category.URL)
-	if err != nil || resp.StatusCode >= 400 {
-		return fmt.Errorf("failed to get category")
-	}
-
-	htmlBytes, err := io.ReadAll(resp.Body)
+	result, err := s.fetch(category.URL)
 	if err != nil {
-		return fmt.Errorf("failed to get category body")
+		return fmt.Errorf("failed to get category: %w", err)
 	}
-	err = resp.Body.Close()
-	if err != nil {
-		return fmt.Errorf("failed to close category body")
+	if result.StatusCode >= 400 {
+		return fmt.Errorf("failed to get category: received HTTP status %d", result.StatusCode)
 	}
-	category.HTML = string(htmlBytes)
+	if category.URL != s.URL && s.HTML != "" && len(result.Body) == len(s.HTML) && string(result.Body) == s.HTML {
+		return fmt.Errorf("category page is a copy of the homepage")
+	}
+	category.HTML = string(result.Body)
 	return nil
 }
 
-// BuildCategories parses the HTML into goquery documents
+// BuildCategories parses the HTML into goquery documents. The raw HTML of a
+// parsed category is released: only its document is used afterwards.
+// Categories whose page is identical to the homepage or to an earlier category
+// are dropped: sites that answer every path with their homepage would
+// otherwise keep one full copy of it in memory per category, without adding
+// any article link.
 func (s *DefaultSource) BuildCategories() {
-	for i, cat := range s.Categories {
+	seen := map[[sha256.Size]byte]bool{}
+	if s.HTML != "" {
+		seen[sha256.Sum256([]byte(s.HTML))] = true
+	}
+
+	categories := s.Categories[:0]
+	for _, cat := range s.Categories {
 		if cat.HTML != "" {
+			sum := sha256.Sum256([]byte(cat.HTML))
+			if seen[sum] && cat.URL != s.URL {
+				continue
+			}
+			seen[sum] = true
 			doc, err := parsers.FromString(cat.HTML)
 			if err == nil {
-				s.Categories[i].Doc = doc
+				cat.Doc = doc
+				cat.HTML = ""
 			}
 		}
+		categories = append(categories, cat)
+	}
+	// Drop references to the filtered-out categories still held by the backing array.
+	clear(s.Categories[len(categories):])
+	s.Categories = categories
+}
+
+// limitCategories keeps at most limit categories; a non-positive limit keeps them all.
+func (s *DefaultSource) limitCategories(limit int) {
+	if limit > 0 && len(s.Categories) > limit {
+		s.Categories = s.Categories[:limit]
 	}
 }
 
@@ -302,25 +316,64 @@ func (s *DefaultSource) getCommonFeeds() []string {
 	return commonFeedURLs
 }
 
+// feedSniffBytes is how much of a response is inspected to decide whether it is a feed.
+const feedSniffBytes = 512
+
+// checkFeed downloads feedURL and returns its body only if it looks like an
+// RSS/Atom/RDF document. Many sites answer every unknown path (including all
+// the common feed suffixes) with their full HTML homepage; those responses are
+// rejected after reading only their first bytes instead of being kept as feeds.
 func (s *DefaultSource) checkFeed(feedURL string) (string, bool, error) {
-	client := helpers.CreateHTTPClient(s.Config.RequestsParams.Timeout)
+	client := helpers.CreateBoundedHTTPClient(s.Config.RequestsParams.Timeout)
 
-	resp, err := client.Get(feedURL)
-	if err != nil || resp.StatusCode >= 300 {
-		return "", false, fmt.Errorf("invalid status code while fetching rss")
-	}
-
-	rssBytes, err := io.ReadAll(resp.Body)
+	resp, err := helpers.Get(client, feedURL, s.Config.RequestsParams.Headers)
 	if err != nil {
-		return "", false, fmt.Errorf("failed to read rss")
+		return "", false, fmt.Errorf("failed to fetch rss: %w", err)
 	}
-	err = resp.Body.Close()
-	if err != nil {
-		return "", false, fmt.Errorf("failed to close rss body")
-	}
-	rss := string(rssBytes)
+	defer func() { _ = resp.Body.Close() }()
 
-	return rss, true, nil
+	if resp.StatusCode >= 300 {
+		return "", false, fmt.Errorf("invalid status code %d while fetching rss", resp.StatusCode)
+	}
+
+	reader := bufio.NewReaderSize(resp.Body, feedSniffBytes)
+	head, err := reader.Peek(feedSniffBytes)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
+		return "", false, fmt.Errorf("failed to read rss: %w", err)
+	}
+	if !looksLikeFeed(head) {
+		return "", false, fmt.Errorf("response is not an rss/atom feed")
+	}
+
+	rssBytes, err := helpers.ReadLimited(reader, s.Config.RequestsParams.MaxBodyBytes)
+	if err != nil {
+		return "", false, fmt.Errorf("failed to read rss: %w", err)
+	}
+
+	return string(rssBytes), true, nil
+}
+
+// looksLikeFeed reports whether the start of a document is an XML feed rather than HTML.
+func looksLikeFeed(head []byte) bool {
+	text := strings.ToLower(strings.TrimLeftFunc(string(head), func(r rune) bool {
+		return unicode.IsSpace(r) || r == '\uFEFF'
+	}))
+	if strings.HasPrefix(text, "<!doctype html") || strings.HasPrefix(text, "<html") {
+		return false
+	}
+	if strings.HasPrefix(text, "<rss") || strings.HasPrefix(text, "<feed") || strings.HasPrefix(text, "<rdf:rdf") {
+		return true
+	}
+	if !strings.HasPrefix(text, "<?xml") {
+		return false
+	}
+	return !strings.Contains(text, "<html")
+}
+
+// fetch downloads rawURL with the source's timeout, headers and body size limit.
+func (s *DefaultSource) fetch(rawURL string) (*helpers.FetchResult, error) {
+	client := helpers.CreateBoundedHTTPClient(s.Config.RequestsParams.Timeout)
+	return helpers.FetchURL(client, rawURL, s.Config.RequestsParams.Headers, s.Config.RequestsParams.MaxBodyBytes)
 }
 
 func (s *DefaultSource) GetFeedsWithParams(params BuildParams) {
@@ -333,7 +386,7 @@ func (s *DefaultSource) GetFeedsWithParams(params BuildParams) {
 	for _, feedURL := range commonFeedURLs {
 		url := urls.PrepareURL(feedURL, feedURL)
 		rss, valid, err := s.checkFeed(url)
-		if valid && err != nil {
+		if valid && err == nil {
 			feed := newspaper.Feed{URL: url, RSS: rss}
 			validFeeds = append(validFeeds, feed)
 		}

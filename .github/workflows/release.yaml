@@ -27,14 +27,14 @@ jobs:
       RELEASE_NOTES: ${{ steps.release_dry_run.outputs.releaseNotes }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
       - name: Install Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v6
         with:
           node-version: 'lts/*'
       - name: Release (dry-run)
         id: release_dry_run
-        uses: btnguyen2k/action-semrelease@v4
+        uses: btnguyen2k/action-semrelease@v5
         with:
           dry-run: true
           auto-mode: true
@@ -57,7 +57,7 @@ jobs:
       VERSION: ${{ needs.ReleaseDryRun.outputs.VERSION }}
       RELEASE_NOTES: ${{ needs.ReleaseDryRun.outputs.RELEASE_NOTES }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Update module meta
         run: |
           RESULT='${{ needs.ReleaseDryRun.outputs.RESULT }}'
@@ -99,7 +99,7 @@ jobs:
             echo "❎ SKIPPED."
           fi
       - name: Create release
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         env:
           RESULT: ${{ needs.ReleaseDryRun.outputs.RESULT }}
           VERSION: ${{ needs.ReleaseDryRun.outputs.VERSION }}
@@ -127,7 +127,7 @@ jobs:
     permissions:
       pull-requests: write # to be able to create PRs or comment on released PRs
     steps:
-      - uses: actions/github-script@v8
+      - uses: actions/github-script@v9
         env:
           RESULT: ${{ needs.Release.outputs.RESULT }}
           RELEASE_NOTES: ${{ needs.Release.outputs.RELEASE_NOTES }}
