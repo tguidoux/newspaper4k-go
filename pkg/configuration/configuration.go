@@ -54,9 +54,13 @@ type TopImageSettings struct {
 
 // RequestsParams holds HTTP request parameters.
 type RequestsParams struct {
+	// Timeout is the per-request timeout in seconds; non-positive values fall back to a 10s default.
 	Timeout int
 	Proxies map[string]string
 	Headers map[string]string
+	// MaxBodyBytes caps how much of a response body is read; larger bodies are rejected.
+	// Non-positive values fall back to a 10 MiB default.
+	MaxBodyBytes int64
 }
 
 // NewConfiguration returns a Configuration with default values.
@@ -82,7 +86,7 @@ func NewConfiguration() *Configuration {
 		CleanArticleHTML:     true,
 		HTTPSuccessOnly:      true,
 		language:             "",
-		RequestsParams:       RequestsParams{Timeout: 30, Proxies: map[string]string{}, Headers: map[string]string{"User-Agent": fmt.Sprintf("newspaper4k-go/%s", newspaper4kgo.Version)}},
+		RequestsParams:       RequestsParams{Timeout: 30, MaxBodyBytes: 10 << 20, Proxies: map[string]string{}, Headers: map[string]string{"User-Agent": fmt.Sprintf("newspaper4k-go/%s", newspaper4kgo.Version)}},
 		NumberThreads:        10,
 		Verbose:              false,
 		ThreadTimeoutSeconds: 10,
