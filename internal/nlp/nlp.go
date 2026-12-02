@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sugarme/tokenizer"
 	"github.com/tguidoux/newspaper4k-go/internal/resources/text"
@@ -269,6 +270,22 @@ func GetStopWordsForLanguage(language string) []string {
 	}
 }
 
+// sanitizeTokenizerInput makes text safe for the sugarme tokenizer.
+//
+// The tokenizer's BertNormalizer log.Fatalf's (killing the host process) on
+// invalid UTF-8: doCleanText turns stray bytes into RuneError and removes
+// them, leaving the NormalizedString alignments in a state that the next
+// Transform (e.g. stripAccents) cannot reconcile — "1. Expected to remove N
+// characters but couldn't find them ..." (tguidoux/newspaper4k-go#86).
+// Replacing invalid bytes with a space keeps the text shape (byte offsets of
+// the surrounding content stay plausible) and keeps the whole chain valid.
+func sanitizeTokenizerInput(text string) string {
+	if utf8.ValidString(text) {
+		return text
+	}
+	return strings.ToValidUTF8(text, " ")
+}
+
 // safeTokenizerEncode wraps the underlying tokenizer call with panic recovery.
 // If the third-party tokenizer panics (which has been observed in some edge cases),
 // this function converts it into an error so callers can gracefully fallback.
@@ -282,7 +299,7 @@ func safeTokenizerEncode(tk *tokenizer.Tokenizer, text string) (tokens []string,
 			tokens = nil
 		}
 	}()
-	encoded, e := tk.EncodeSingle(text, true)
+	encoded, e := tk.EncodeSingle(sanitizeTokenizerInput(text), true)
 	if e != nil {
 		return nil, e
 	}
