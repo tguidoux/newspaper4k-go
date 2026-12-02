@@ -2,7 +2,7 @@ package newspaper4kgo
 
 const (
 	// Version holds the semantic version number of this module.
-	Version = "1.7.2"
+	Version = "1.7.3"
 )
 
 // This file contains module's metadata only, which is package level documentation and module Version string.

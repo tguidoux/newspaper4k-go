@@ -1,5 +1,28 @@
 # newspaper4k-go release notes
 
+## 2026-12-02 - v1.7.3
+
+### Fixed/Improvements
+
+- Fix(nlp): stop the tokenizer killing the process on invalid UTF-8
+
+The sugarme tokenizer's BertNormalizer log.Fatalf's ("1. Expected to
+remove N characters but couldn't find them ...") on text containing
+invalid UTF-8: doCleanText turns stray bytes into RuneError and removes
+them, leaving the NormalizedString alignments in a state the next
+Transform (stripAccents) cannot reconcile. artia-worker pods were dying
+with exit 1 several times an hour on scraped articles (#86, source#318).
+
+Sanitize the input with strings.ToValidUTF8 (invalid bytes -> space)
+before EncodeSingle. Valid UTF-8 passes through untouched; the existing
+panic recovery stays as a second line of defense.
+
+Found with a go fuzz target (FuzzTokenize); the three fuzzer-found
+crashers are committed as seed corpus and regression tests. 8.1M fuzz
+executions after the fix: no crashes.
+
+Fixes #86
+
 ## 2026-12-01 - v1.7.2
 
 ### Fixed/Improvements
