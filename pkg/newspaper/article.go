@@ -132,8 +132,9 @@ func (a *Article) Download() error {
 			a.DownloadExceptionMsg = fmt.Sprintf("received HTTP status %d", result.StatusCode)
 			return fmt.Errorf("error downloading article: received HTTP status %d", result.StatusCode)
 		}
-		htmlBytes := result.Body
-		htmlContent := string(htmlBytes)
+		// Decode with the page's charset before parsing: the DOM must be built
+		// from real characters, not from bytes read as UTF-8.
+		htmlContent := helpers.DecodeHTMLBody(result)
 
 		// Use goquery to parse
 		doc, err := goquery.NewDocumentFromReader(strings.NewReader(htmlContent))
@@ -144,8 +145,6 @@ func (a *Article) Download() error {
 		}
 		a.Doc = doc
 		a.HTML = htmlContent
-		a.DownloadState = Success
-		a.HTML = inputHTML // Keep the original HTML
 		a.DownloadState = Success
 	} else {
 		a.HTML = inputHTML
