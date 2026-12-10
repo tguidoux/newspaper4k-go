@@ -127,8 +127,8 @@ func (s *DefaultSource) Download() error {
 		return fmt.Errorf("received HTTP status %d", result.StatusCode)
 	}
 
-	htmlBytes := result.Body
-	s.HTML = string(htmlBytes)
+	htmlContent := helpers.DecodeHTMLBody(result)
+	s.HTML = htmlContent
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(s.HTML))
 	if err != nil {
 		// Handle error
@@ -229,10 +229,11 @@ func (s *DefaultSource) downloadCategory(category *newspaper.Category) error {
 	if result.StatusCode >= 400 {
 		return fmt.Errorf("failed to get category: received HTTP status %d", result.StatusCode)
 	}
-	if category.URL != s.URL && s.HTML != "" && len(result.Body) == len(s.HTML) && string(result.Body) == s.HTML {
+	categoryHTML := helpers.DecodeHTMLBody(result)
+	if category.URL != s.URL && s.HTML != "" && categoryHTML == s.HTML {
 		return fmt.Errorf("category page is a copy of the homepage")
 	}
-	category.HTML = string(result.Body)
+	category.HTML = categoryHTML
 	return nil
 }
 
