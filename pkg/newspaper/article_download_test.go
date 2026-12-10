@@ -101,3 +101,69 @@ func TestDownloadFailsOnHTTPErrorWhenSuccessOnly(t *testing.T) {
 		t.Errorf("expected FailedResponse, got %v", article.DownloadState)
 	}
 }
+
+// A page served in a single-byte charset used to be read as if it were
+// UTF-8: the title and the text then carried replacement characters (or
+// invalid bytes), and the article could not be stored as text.
+func TestDownloadDecodesDeclaredCharset(t *testing.T) {
+	body := append([]byte(`<html><head><meta charset="windows-1252"><title>Caf`), 0xE9)
+	body = append(body, []byte(`</title></head><body><p>50 `)...)
+	body = append(body, 0xB5)
+	body = append(body, []byte(`g</p></body></html>`)...)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write(body)
+	}))
+	defer server.Close()
+
+	article := newDownloadArticle(server.URL, configuration.NewConfiguration())
+	if err := article.Download(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := article.Doc.Find("title").Text(); got != "Café" {
+		t.Errorf("title = %q, want %q", got, "Café")
+	}
+	if got := article.Doc.Find("p").Text(); got != "50 µg" {
+		t.Errorf("text = %q, want %q", got, "50 µg")
+	}
+}
+
+// The charset of the Content-Type header wins over an absent meta tag.
+func TestDownloadDecodesContentTypeCharset(t *testing.T) {
+	body := append([]byte("<html><head><title>caf"), 0xE9)
+	body = append(body, []byte("</title></head><body></body></html>")...)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=iso-8859-1")
+		_, _ = w.Write(body)
+	}))
+	defer server.Close()
+
+	article := newDownloadArticle(server.URL, configuration.NewConfiguration())
+	if err := article.Download(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := article.Doc.Find("title").Text(); got != "café" {
+		t.Errorf("title = %q, want %q", got, "café")
+	}
+	if article.HTML != "<html><head><title>café</title></head><body></body></html>" {
+		t.Errorf("HTML = %q, want the decoded document", article.HTML)
+	}
+}
+
+// A UTF-8 page must come out byte-for-byte identical.
+func TestDownloadKeepsUTF8Unchanged(t *testing.T) {
+	const page = "<html><head><title>Café — Ünïcödé 日本語</title></head><body><p>ok</p></body></html>"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(page))
+	}))
+	defer server.Close()
+
+	article := newDownloadArticle(server.URL, configuration.NewConfiguration())
+	if err := article.Download(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if article.HTML != page {
+		t.Errorf("HTML was changed:\n got %q\nwant %q", article.HTML, page)
+	}
+}
