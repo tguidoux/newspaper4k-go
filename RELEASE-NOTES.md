@@ -1,5 +1,30 @@
 # newspaper4k-go release notes
 
+## 2026-12-11 - v1.7.5
+
+### Fixed/Improvements
+
+- Fix: refuse an article response that is not HTML
+
+A link of a source's article list can point at a file the site serves
+with its real type: a PDF press release (?layout=file), an image, an
+archive. Article.Download never looked at the Content-Type header and
+parsed such a body as HTML, so the bytes of the file ended up in the
+article's text.
+
+Every text treatment downstream then runs on that garbage. In artia-
+worker, the keyword extraction's tokenizer hit an internal state it
+cannot recover from and called log.Fatalf: the pod exited, was
+restarted on the same message, and crashed again (tguidoux/source#421).
+
+Refuse the response as a failed download when the Content-Type header
+declares a media type other than text/html or application/xhtml+xml,
+the same way an HTTP error status is refused. A header that is missing
+or cannot be parsed is still accepted: many servers send none, and the
+body is then the only evidence of what the page is.
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
+
 ## 2026-12-10 - v1.7.4
 
 ### Fixed/Improvements
