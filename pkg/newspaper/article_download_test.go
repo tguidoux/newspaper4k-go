@@ -167,3 +167,58 @@ func TestDownloadKeepsUTF8Unchanged(t *testing.T) {
 		t.Errorf("HTML was changed:\n got %q\nwant %q", article.HTML, page)
 	}
 }
+
+// A link of a source's article list can point at a file the site serves with
+// its real type. Parsed as HTML, the bytes of that file ended up in the
+// article's text, where they crashed the NLP step of the consumer that builds
+// the article (tguidoux/source#421).
+func TestDownloadRejectsNonHTMLContent(t *testing.T) {
+	// The start of a PDF file: a signature no HTML parser can make sense of.
+	body := append([]byte("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"), make([]byte, 4096)...)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/pdf;charset=utf-8")
+		_, _ = w.Write(body)
+	}))
+	defer server.Close()
+
+	article := newDownloadArticle(server.URL, configuration.NewConfiguration())
+	err := article.Download()
+	if err == nil {
+		t.Fatal("expected an error for a PDF response")
+	}
+	if !strings.Contains(err.Error(), `non-HTML content type "application/pdf"`) {
+		t.Errorf("error = %v, want it to name the content type", err)
+	}
+	if article.DownloadState != FailedResponse || article.Doc != nil || article.HTML != "" {
+		t.Errorf("expected a failed download without a document, got state %v", article.DownloadState)
+	}
+}
+
+// A server that sends no Content-Type, or a malformed one, is still read:
+// the body is then the only evidence of what the page is.
+func TestDownloadAcceptsMissingContentType(t *testing.T) {
+	const page = "<html><head><title>Hello</title></head><body><p>World</p></body></html>"
+	for name, contentType := range map[string]string{
+		"missing":       "",
+		"malformed":     "text/html; charset=\xff",
+		"no media type": ";charset=utf-8",
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if contentType != "" {
+					w.Header().Set("Content-Type", contentType)
+				}
+				_, _ = w.Write([]byte(page))
+			}))
+			defer server.Close()
+
+			article := newDownloadArticle(server.URL, configuration.NewConfiguration())
+			if err := article.Download(); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if article.DownloadState != Success || article.Doc == nil {
+				t.Fatalf("expected a successful download, got state %v", article.DownloadState)
+			}
+		})
+	}
+}
