@@ -132,6 +132,11 @@ func (a *Article) Download() error {
 			a.DownloadExceptionMsg = fmt.Sprintf("received HTTP status %d", result.StatusCode)
 			return fmt.Errorf("error downloading article: received HTTP status %d", result.StatusCode)
 		}
+		if mediaType := helpers.NonHTMLMediaType(result.Header); mediaType != "" {
+			a.DownloadState = FailedResponse
+			a.DownloadExceptionMsg = fmt.Sprintf("received non-HTML content type %q", mediaType)
+			return fmt.Errorf("error downloading article: received non-HTML content type %q", mediaType)
+		}
 		// Decode with the page's charset before parsing: the DOM must be built
 		// from real characters, not from bytes read as UTF-8.
 		htmlContent := helpers.DecodeHTMLBody(result)
