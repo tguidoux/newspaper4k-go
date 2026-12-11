@@ -1,5 +1,57 @@
 # newspaper4k-go release notes
 
+## 2026-12-11 - v1.7.5
+
+### Fixed/Improvements
+
+- Fix: refuse an article response that is not HTML
+
+A link of a source's article list can point at a file the site serves
+with its real type: a PDF press release (?layout=file), an image, an
+archive. Article.Download never looked at the Content-Type header and
+parsed such a body as HTML, so the bytes of the file ended up in the
+article's text.
+
+Every text treatment downstream then runs on that garbage. In artia-
+worker, the keyword extraction's tokenizer hit an internal state it
+cannot recover from and called log.Fatalf: the pod exited, was
+restarted on the same message, and crashed again (tguidoux/source#421).
+
+Refuse the response as a failed download when the Content-Type header
+declares a media type other than text/html or application/xhtml+xml,
+the same way an HTTP error status is refused. A header that is missing
+or cannot be parsed is still accepted: many servers send none, and the
+body is then the only evidence of what the page is.
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
+
+## 2026-12-10 - v1.7.4
+
+### Fixed/Improvements
+
+- Fix: decode pages with their declared charset before parsing
+
+Article and source pages were read as if they were UTF-8 whatever their
+charset. A page served in a single-byte charset (Windows-1252,
+ISO-8859-7, ...) therefore produced text with replacement characters or
+invalid byte sequences, and consumers that store the article as text (a
+database with UTF-8 encoding, a JSON column) rejected it: artia-worker
+lost about 11,000 articles a day on "invalid byte sequence for encoding
+UTF8" (tguidoux/source#394).
+
+Decode a downloaded document with the charset it declares (byte order
+mark, Content-Type header, then <meta charset> / <meta
+http-equiv="content-type">), before it is parsed, so the DOM is built
+from the right characters. A document that declares nothing is kept as
+it is when it is valid UTF-8, and decoded as Windows-1252 (the HTML
+default) when it is not.
+
+Article.HTML also keeps the downloaded document: it was reset to the
+empty InputHTML right after being set, which left the extractors that
+read it with no HTML.
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
+
 ## 2026-12-02 - v1.7.3
 
 ### Fixed/Improvements
