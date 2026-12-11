@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"mime"
+	"net/http"
 	"strings"
 	"unicode/utf8"
 
@@ -20,6 +21,32 @@ var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 // metaScanBytes is how much of a document is scanned for a charset
 // declaration, the same window as the HTML standard's prescan.
 const metaScanBytes = 1024
+
+// NonHTMLMediaType returns the media type declared by the Content-Type
+// header of an article response when it is not an HTML document, or "" when
+// the response may be HTML.
+//
+// A link of a source's article list can point at a file the site serves with
+// its real type (a PDF press release, an image, an archive). Such a body is
+// not a web page: parsed as HTML, its bytes end up in the article's text,
+// where they defeat every text treatment downstream. A header that is
+// missing or cannot be parsed is accepted: many servers send none, and the
+// body is then the only evidence of what the page is.
+func NonHTMLMediaType(header http.Header) string {
+	contentType := header.Get("Content-Type")
+	if contentType == "" {
+		return ""
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return ""
+	}
+	mediaType = strings.ToLower(mediaType)
+	if mediaType == "text/html" || mediaType == "application/xhtml+xml" {
+		return ""
+	}
+	return mediaType
+}
 
 // DecodeHTMLBody returns the HTML document in result as valid UTF-8.
 //

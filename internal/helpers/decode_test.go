@@ -130,3 +130,38 @@ func TestDeclaresCharset(t *testing.T) {
 		t.Error("a UTF-16 byte order mark is a declaration")
 	}
 }
+
+func TestNonHTMLMediaType(t *testing.T) {
+	cases := map[string]struct {
+		contentType string
+		want        string
+	}{
+		"html":                {"text/html; charset=utf-8", ""},
+		"html, upper case":    {"Text/HTML", ""},
+		"xhtml":               {"application/xhtml+xml; charset=utf-8", ""},
+		"pdf":                 {"application/pdf;charset=utf-8", "application/pdf"},
+		"pdf with parameters": {"application/pdf; charset=binary", "application/pdf"},
+		"image":               {"image/png", "image/png"},
+		"json":                {"application/json", "application/json"},
+		"plain text":          {"text/plain; charset=utf-8", "text/plain"},
+		"octet-stream":        {"application/octet-stream", "application/octet-stream"},
+	}
+	for name, c := range cases {
+		header := http.Header{}
+		header.Set("Content-Type", c.contentType)
+		if got := NonHTMLMediaType(header); got != c.want {
+			t.Errorf("%s: NonHTMLMediaType(%q) = %q, want %q", name, c.contentType, got, c.want)
+		}
+	}
+
+	// Without a usable header the body is the only evidence of the type.
+	for name, header := range map[string]http.Header{
+		"no header":        {},
+		"empty header":     {"Content-Type": {""}},
+		"malformed header": {"Content-Type": {"text/html; charset=\xff"}},
+	} {
+		if got := NonHTMLMediaType(header); got != "" {
+			t.Errorf("%s: NonHTMLMediaType() = %q, want an accepted response", name, got)
+		}
+	}
+}
